@@ -56,6 +56,11 @@
       <dt>文案來源</dt><dd id="mode"></dd>
     </dl></div>
     <div class="card"><div class="muted" style="margin-bottom:6px">完整文案</div><pre class="caption" id="caption"></pre></div>
+    <div class="card" id="actionCard" hidden>
+      <strong id="actionTitle"></strong>
+      <p class="muted" id="actionText" style="margin:8px 0 12px"></p>
+      <div style="display:flex;gap:10px"><button id="btnActCancel">先不要</button><button class="primary" id="btnActApprove">確認核准並排程</button></div>
+    </div>
     <div class="card" id="decision" hidden></div>
     <div class="card" id="rejectBox" hidden>
       <label for="reason"><strong>退回原因（必填）</strong></label>

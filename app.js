@@ -3,7 +3,10 @@
   const cfg = window.IGR_REVIEW_CONFIG || {};
   const $ = (id) => document.getElementById(id);
   const sb = window.supabase.createClient(cfg.supabaseUrl, cfg.supabasePublishableKey, { auth: { persistSession: true, detectSessionInUrl: true, flowType: 'pkce' } });
-  const versionId = new URLSearchParams(location.search).get('v');
+  const qs = new URLSearchParams(location.search);
+  const versionId = qs.get('v');
+  // 直達動作：?v=<版本>&action=approve|reject。只負責「顯示確認」，一定要按鈕才會送出；權限仍由資料庫檢查。
+  let action = ['approve', 'reject'].includes(qs.get('action')) ? qs.get('action') : null;
   const ERR = {
     IGR_NOT_LOGGED_IN: '請用 Google 帳號登入。', IGR_FORBIDDEN: '這個帳號沒有權限查看這篇稿件。',
     IGR_NOT_FOUND: '找不到這個版本（連結可能不完整）。', IGR_NOT_REVIEWER: '只有指定的審核人可以核准或退回。',
@@ -38,20 +41,54 @@
     $('actions').hidden = !d.can_decide;
     if (!d.can_decide && !d.decision && d.viewer_role === 'reviewer' && d.is_current === false) say(ERR.IGR_NOT_CURRENT_VERSION);
     if (d.viewer_role === 'submitter') say('你是投稿人，只能檢視，不能審核自己的稿件。', 'ok');
+    showAction(d);
+  }
+  function whyNot(d) {
+    if (d.viewer_role !== 'reviewer') return '你是投稿人，只能檢視，不能審核自己的稿件。';
+    if (d.decision) return '這個版本已經審過了（' + (d.decision.decision === 'approve' ? '已核准' : '已退回') + '），不能再送出。';
+    if (!d.is_current) return ERR.IGR_NOT_CURRENT_VERSION + '（此版本狀態：' + (STATUS[d.status] || d.status) + '）';
+    if (d.status !== 'pending_review') return '這個版本目前是「' + (STATUS[d.status] || d.status) + '」，不是待審，不能核准或退回。';
+    return ERR.IGR_TOO_LATE;
+  }
+  function showAction(d) {
+    $('actionCard').hidden = true;
+    if (!action) return;
+    const label = action === 'approve' ? '核准' : '退回';
+    if (!d.can_decide) {
+      $('actions').hidden = true; $('rejectBox').hidden = true;
+      say('無法' + label + '：' + whyNot(d) + '（沒有送出任何動作）');
+      return;
+    }
+    $('actions').hidden = true;
+    if (action === 'approve') {
+      $('actionTitle').textContent = '確認核准這篇貼文？';
+      $('actionText').textContent = '「' + d.title + '」v' + d.version_no + '，預計 ' + d.publish_at_tw + ' 發布到 @' + d.ig_username + '。請先看上面的圖片與完整文案；按下確認才會送出。';
+      $('actionCard').hidden = false; $('rejectBox').hidden = true;
+    } else {
+      $('rejectBox').hidden = false; $('actionCard').hidden = true;
+      $('reason').focus();
+    }
+  }
+  function leaveActionMode() {
+    action = null;
+    const u = new URL(location.href); u.searchParams.delete('action'); history.replaceState(null, '', u.toString());
+    $('actionCard').hidden = true;
   }
   async function decide(decision, reason) {
-    $('btnApprove').disabled = $('btnReject').disabled = $('btnRejectSend').disabled = true;
+    $('btnApprove').disabled = $('btnReject').disabled = $('btnRejectSend').disabled = $('btnActApprove').disabled = true;
     const { error } = await sb.rpc('igr_review_decide', { p_version_id: versionId, p_decision: decision, p_reason: reason || null });
-    $('btnApprove').disabled = $('btnReject').disabled = $('btnRejectSend').disabled = false;
+    $('btnApprove').disabled = $('btnReject').disabled = $('btnRejectSend').disabled = $('btnActApprove').disabled = false;
     if (error) { say(errText(error)); return; }
-    $('rejectBox').hidden = true; await load();
+    $('rejectBox').hidden = true; leaveActionMode(); await load();
     say(decision === 'approve' ? '已核准。系統會在發文時間前再核對一次內容，然後發布。' : '已退回，投稿人會收到你寫的原因。', 'ok');
   }
   $('btnLogin').onclick = () => sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.href } });
   $('btnLogout').onclick = async (e) => { e.preventDefault(); await sb.auth.signOut(); location.reload(); };
   $('btnApprove').onclick = () => { if (confirm('確定核准這個版本並排程發布？')) decide('approve'); };
   $('btnReject').onclick = () => { $('rejectBox').hidden = false; $('reason').focus(); };
-  $('btnRejectCancel').onclick = () => { $('rejectBox').hidden = true; };
+  $('btnRejectCancel').onclick = () => { $('rejectBox').hidden = true; if (action) { leaveActionMode(); load(); } };
+  $('btnActApprove').onclick = () => decide('approve');
+  $('btnActCancel').onclick = () => { leaveActionMode(); load(); };
   $('btnRejectSend').onclick = () => { const r = $('reason').value.trim(); if (r.length < 2) { say(ERR.IGR_REASON_REQUIRED); return; } decide('reject', r); };
   sb.auth.onAuthStateChange((ev) => { if (ev === 'SIGNED_IN') load(); });
   load();
